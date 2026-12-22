@@ -1,5 +1,4 @@
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.DTOs;
-using FIAP.Hackaton.ONG.CampaignsAPI.Application.Exceptions;
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.Interfaces;
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.Mappings;
 using FIAP.Hackaton.ONG.CampaignsAPI.Domain.Entities;
@@ -14,20 +13,17 @@ namespace FIAP.Hackaton.ONG.CampaignsAPI.Application.Services;
 public sealed class CampanhaService : ICampanhaService
 {
     private readonly ICampanhaRepository _repository;
-    private readonly IEventPublisher _publisher;
     private readonly ICampaignsMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CampanhaService> _logger;
 
     public CampanhaService(
         ICampanhaRepository repository,
-        IEventPublisher publisher,
         ICampaignsMetrics metrics,
         TimeProvider timeProvider,
         ILogger<CampanhaService> logger)
     {
         _repository = repository;
-        _publisher = publisher;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -49,8 +45,7 @@ public sealed class CampanhaService : ICampanhaService
             gestorId,
             Agora());
 
-        await _repository.AdicionarAsync(campanha, cancellationToken);
-        await PublicarAposPersistirAsync(campanha.ToCriadaEvent(correlationId), RoutingKeys.CampanhaCriada, campanha.Id, cancellationToken);
+        await _repository.AdicionarAsync(campanha, campanha.ToCriadaEvent(correlationId), RoutingKeys.CampanhaCriada, cancellationToken);
         _metrics.CampanhaCriada();
 
         _logger.LogInformation("Campanha {CampanhaId} criada por {GestorId}", campanha.Id, gestorId);
@@ -123,32 +118,12 @@ public sealed class CampanhaService : ICampanhaService
         string? correlationId,
         CancellationToken cancellationToken)
     {
-        await _repository.AtualizarAsync(campanha, cancellationToken);
-        await PublicarAposPersistirAsync(campanha.ToAtualizadaEvent(correlationId), RoutingKeys.CampanhaAtualizada, campanha.Id, cancellationToken);
+        await _repository.AtualizarAsync(campanha, campanha.ToAtualizadaEvent(correlationId), RoutingKeys.CampanhaAtualizada, cancellationToken);
         _metrics.CampanhaAtualizada(campanha.Status.ToString());
 
         _logger.LogInformation("Campanha {CampanhaId} atualizada (status {Status})", campanha.Id, campanha.Status);
 
         return campanha.ToResponse();
-    }
-
-    private async Task PublicarAposPersistirAsync(
-        IntegrationEvent evento,
-        string routingKey,
-        Guid campanhaId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _publisher.PublicarAsync(evento, routingKey, cancellationToken);
-        }
-        catch (EventPublishException ex)
-        {
-            _logger.LogError(
-                ex,
-                "Campanha {CampanhaId} gravada, mas o evento {Evento} não foi publicado; os dashboards do BFF ficarão desatualizados até a próxima alteração",
-                campanhaId, evento.GetType().Name);
-        }
     }
 
     private async Task<Campanha> ObterEntidadeAsync(Guid id, CancellationToken cancellationToken) =>

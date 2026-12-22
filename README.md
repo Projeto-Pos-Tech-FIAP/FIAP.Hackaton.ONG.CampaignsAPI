@@ -43,7 +43,12 @@ Exchange `conexao-solidaria.events` (topic):
 | `campanha.atualizada` | `CampanhaAtualizadaEvent` | Edição ou troca de status |
 | `doacao.recebida` | `DoacaoRecebidaEvent` | Intenção de doação aceita |
 
-A publicação usa *publisher confirms* e `mandatory=true`. Se o broker não confirmar a doação, a API responde `503` e nenhuma doação é perdida em silêncio. Quando a falha é na publicação de um evento de campanha, a campanha continua gravada e o erro fica no log e na métrica `conexao_eventos_publicacao_falhas_total`.
+Duas estratégias, de acordo com a natureza da operação:
+
+- **Doação → publicação direta com confirmação.** O evento *é* a operação: a API só responde `202` depois que o broker confirma (*publisher confirms* + `mandatory=true`). Se o broker não confirmar, a resposta é `503` e nenhuma doação é perdida em silêncio.
+- **Campanha → Transactional Outbox no próprio documento.** O `CampanhaCriadaEvent`/`CampanhaAtualizadaEvent` é gravado no array `outbox` da campanha **na mesma operação atômica** que salva os dados (`InsertOne` ou `UpdateOne` com `$set` + `$push`). O `OutboxRelay` (BackgroundService) é acordado na hora, publica com confirmação e só então remove a entrada (`$pull`). Se o RabbitMQ estiver fora, o evento continua no documento e é publicado quando o broker voltar. Não existe mais o "gravou mas não publicou".
+
+Métricas: `conexao_outbox_pendentes` e `conexao_outbox_publicados_total{evento}`, exibidas no Grafana.
 
 ## Arquitetura
 
@@ -79,7 +84,10 @@ dotnet run --project src/FIAP.Hackaton.ONG.CampaignsAPI.Api
 dotnet test FIAP.Hackaton.ONG.CampaignsAPI.slnx
 ```
 
-São 52 testes, cobrindo as regras da entidade `Campanha`, os serviços (publicação do evento, recusas, falha do broker), os controllers (roles, `201`/`202`) e a serialização/topologia das mensagens.
+- **51 testes unitários:** regras da entidade `Campanha`, serviços (evento gravado no outbox, recusas de doação, falha do broker), controllers (roles, `201`/`202`) e serialização/topologia das mensagens.
+- **5 testes de integração com MongoDB real** (Testcontainers): campanha e evento gravados juntos; relay publicando em ordem e limpando o outbox; broker indisponível mantém o evento pendente até voltar; edição não sobrescreve o valor creditado pelo worker; leitura ignora os campos do worker e do outbox.
+
+Os testes de integração rodam sempre na CI e são ignorados localmente quando não há Docker.
 
 ## CI/CD
 

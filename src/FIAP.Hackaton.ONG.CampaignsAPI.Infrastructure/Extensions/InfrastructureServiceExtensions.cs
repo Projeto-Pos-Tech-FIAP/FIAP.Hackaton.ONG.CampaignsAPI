@@ -2,6 +2,7 @@ using FIAP.Hackaton.ONG.CampaignsAPI.Application.Interfaces;
 using FIAP.Hackaton.ONG.CampaignsAPI.Domain.Interfaces;
 using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Messaging;
 using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Observability;
+using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Outbox;
 using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Persistence;
 using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Persistence.Repositories;
 using Microsoft.Extensions.Configuration;
@@ -32,6 +33,8 @@ public static class InfrastructureServiceExtensions
         services.AddHostedService<MongoIndexesInitializer>();
 
         services.AddRabbitMqMessaging(configuration);
+        services.AddSingleton<OutboxSinal>();
+        services.AddHostedService<OutboxRelay>();
         services.AddSingleton<ICampaignsMetrics, CampaignsMetrics>();
 
         return services;

@@ -68,7 +68,7 @@ public class DoacaoServiceTests
         publicado.CorrelationId.Should().Be("corr-9");
 
         campanha.ValorArrecadado.Should().Be(0);
-        _repository.Verify(r => r.AtualizarAsync(It.IsAny<Campanha>(), It.IsAny<CancellationToken>()), Times.Never);
+        _repository.Verify(r => r.AtualizarAsync(It.IsAny<Campanha>(), It.IsAny<IntegrationEvent>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _metrics.Verify(m => m.DoacaoRecebida(150.75m), Times.Once);
     }
 

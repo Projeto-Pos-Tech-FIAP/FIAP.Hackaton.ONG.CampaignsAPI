@@ -1,5 +1,4 @@
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.DTOs;
-using FIAP.Hackaton.ONG.CampaignsAPI.Application.Exceptions;
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.Interfaces;
 using FIAP.Hackaton.ONG.CampaignsAPI.Application.Services;
 using FIAP.Hackaton.ONG.CampaignsAPI.Domain.Entities;
@@ -19,7 +18,6 @@ public class CampanhaServiceTests
     private static readonly DateTime Agora = CampanhaBuilder.Agora;
 
     private readonly Mock<ICampanhaRepository> _repository = new();
-    private readonly Mock<IEventPublisher> _publisher = new();
     private readonly Mock<ICampaignsMetrics> _metrics = new();
     private readonly CampanhaService _service;
 
@@ -27,7 +25,6 @@ public class CampanhaServiceTests
     {
         _service = new CampanhaService(
             _repository.Object,
-            _publisher.Object,
             _metrics.Object,
             new FixedTimeProvider(Agora),
             NullLogger<CampanhaService>.Instance);
@@ -43,7 +40,7 @@ public class CampanhaServiceTests
     };
 
     [Fact]
-    public async Task CriarAsync_ComDadosValidos_DevePersistirEPublicarCampanhaCriadaEvent()
+    public async Task CriarAsync_ComDadosValidos_DeveGravarACampanhaJuntoComCampanhaCriadaEventNoOutbox()
     {
         var resposta = await _service.CriarAsync(RequestValido(), "gestor-1", "corr-1", CancellationToken.None);
 
@@ -51,8 +48,8 @@ public class CampanhaServiceTests
         resposta.Status.Should().Be(StatusCampanha.Ativa);
         resposta.ValorArrecadado.Should().Be(0);
 
-        _repository.Verify(r => r.AdicionarAsync(It.Is<Campanha>(c => c.Id == resposta.Id), It.IsAny<CancellationToken>()), Times.Once);
-        _publisher.Verify(p => p.PublicarAsync(
+        _repository.Verify(r => r.AdicionarAsync(
+                It.Is<Campanha>(c => c.Id == resposta.Id),
                 It.Is<CampanhaCriadaEvent>(e => e.CampanhaId == resposta.Id && e.Status == "Ativa" && e.CorrelationId == "corr-1"),
                 RoutingKeys.CampanhaCriada,
                 It.IsAny<CancellationToken>()),
@@ -61,28 +58,14 @@ public class CampanhaServiceTests
     }
 
     [Fact]
-    public async Task CriarAsync_FalhaAoPublicarEvento_DeveManterACampanhaCriada()
-    {
-        _publisher
-            .Setup(p => p.PublicarAsync(It.IsAny<IntegrationEvent>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new EventPublishException("broker fora", new Exception()));
-
-        var resposta = await _service.CriarAsync(RequestValido(), "gestor-1", null, CancellationToken.None);
-
-        resposta.Id.Should().NotBeEmpty();
-        _repository.Verify(r => r.AdicionarAsync(It.IsAny<Campanha>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task CriarAsync_ComDataFimNoPassado_NaoDevePersistirNemPublicar()
+    public async Task CriarAsync_ComDataFimNoPassado_NaoDeveGravarNada()
     {
         var request = RequestValido() with { DataInicio = Agora.AddDays(-20), DataFim = Agora.AddDays(-2) };
 
         var acao = () => _service.CriarAsync(request, "gestor-1", null, CancellationToken.None);
 
         await acao.Should().ThrowAsync<DomainException>();
-        _repository.Verify(r => r.AdicionarAsync(It.IsAny<Campanha>(), It.IsAny<CancellationToken>()), Times.Never);
-        _publisher.Verify(p => p.PublicarAsync(It.IsAny<IntegrationEvent>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _repository.Verify(r => r.AdicionarAsync(It.IsAny<Campanha>(), It.IsAny<IntegrationEvent>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -112,7 +95,7 @@ public class CampanhaServiceTests
     }
 
     [Fact]
-    public async Task AtualizarAsync_DevePersistirEPublicarCampanhaAtualizadaEvent()
+    public async Task AtualizarAsync_DeveGravarComCampanhaAtualizadaEventSemMexerNoValorArrecadado()
     {
         var existente = CampanhaBuilder.Nova().ComArrecadado(300m).Build();
         _repository.Setup(r => r.ObterPorIdAsync(existente.Id, It.IsAny<CancellationToken>())).ReturnsAsync(existente);
@@ -129,8 +112,8 @@ public class CampanhaServiceTests
 
         resposta.MetaFinanceira.Should().Be(15_000m);
         resposta.ValorArrecadado.Should().Be(300m);
-        _repository.Verify(r => r.AtualizarAsync(existente, It.IsAny<CancellationToken>()), Times.Once);
-        _publisher.Verify(p => p.PublicarAsync(
+        _repository.Verify(r => r.AtualizarAsync(
+                existente,
                 It.Is<CampanhaAtualizadaEvent>(e => e.CampanhaId == existente.Id && e.MetaFinanceira == 15_000m),
                 RoutingKeys.CampanhaAtualizada,
                 It.IsAny<CancellationToken>()),
@@ -138,7 +121,7 @@ public class CampanhaServiceTests
     }
 
     [Fact]
-    public async Task AlterarStatusAsync_ParaCancelada_DevePublicarEventoComNovoStatus()
+    public async Task AlterarStatusAsync_ParaCancelada_DeveGravarEventoComNovoStatus()
     {
         var existente = CampanhaBuilder.Nova().Build();
         _repository.Setup(r => r.ObterPorIdAsync(existente.Id, It.IsAny<CancellationToken>())).ReturnsAsync(existente);
@@ -146,7 +129,8 @@ public class CampanhaServiceTests
         var resposta = await _service.AlterarStatusAsync(existente.Id, StatusCampanha.Cancelada, null, CancellationToken.None);
 
         resposta.Status.Should().Be(StatusCampanha.Cancelada);
-        _publisher.Verify(p => p.PublicarAsync(
+        _repository.Verify(r => r.AtualizarAsync(
+                existente,
                 It.Is<CampanhaAtualizadaEvent>(e => e.Status == "Cancelada"),
                 RoutingKeys.CampanhaAtualizada,
                 It.IsAny<CancellationToken>()),

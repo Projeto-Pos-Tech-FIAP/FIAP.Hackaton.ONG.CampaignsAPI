@@ -1,5 +1,6 @@
 using FIAP.Hackaton.ONG.CampaignsAPI.Domain.Entities;
 using FIAP.Hackaton.ONG.CampaignsAPI.Domain.Enums;
+using FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Outbox;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace FIAP.Hackaton.ONG.CampaignsAPI.Infrastructure.Persistence.Documents;
@@ -19,6 +20,7 @@ public sealed class CampanhaDocument
     public string CriadaPor { get; set; } = string.Empty;
     public DateTime CriadaEm { get; set; }
     public DateTime AtualizadaEm { get; set; }
+    public List<OutboxEntry> Outbox { get; set; } = [];
 
     public static CampanhaDocument FromDomain(Campanha campanha) => new()
     {
